@@ -28,6 +28,7 @@ function createApp() {
   app.use('/api/adjustments', require('./routes/adjustments'));
   app.use('/api/manager/days-off', require('./routes/daysOff'));
   app.use('/api/manager/employees', require('./routes/employees'));
+  app.use('/api/manager/managers', require('./routes/managers'));
   app.use('/api/manager', require('./routes/manager'));
   app.use('/api', (req, res) => res.status(404).json({ error: 'Rota não encontrada' }));
 

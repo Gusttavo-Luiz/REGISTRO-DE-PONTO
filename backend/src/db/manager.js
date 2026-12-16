@@ -35,12 +35,13 @@ function createManager(db, input) {
   return { name, email, password };
 }
 
-// Para o gestor que esqueceu a senha: pela tela, só outra pessoa já logada conseguiria ajudar.
+// Para o gestor que esqueceu a senha e não tem outro gestor para gerar uma nova pela tela.
 function resetManagerPassword(db, emailInput) {
   refuseExampleDb(db);
   const email = readEmail(emailInput);
   const user = findByEmail(db, email);
   if (!user || user.role !== 'gestor') throw new Error('Nenhum gestor com este e-mail.');
+  if (!user.active) throw new Error('Este gestor está desativado. Outro gestor pode reativá-lo em Equipe.');
   const password = temporaryPassword();
   const hash = bcrypt.hashSync(password, 10);
   db.transaction(() => {

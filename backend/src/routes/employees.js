@@ -5,7 +5,7 @@ const db = require('../db/database');
 const { requireAuth, requireRole } = require('../middleware/auth');
 const { HttpError } = require('../lib/errors');
 const { temporaryPassword } = require('../lib/password');
-const { readName, readEmail } = require('../lib/userFields');
+const { readName, readEmail, checkEmailFree } = require('../lib/userFields');
 const { unblockUser } = require('../lib/rateLimit');
 const { audit } = require('../lib/audit');
 const { workDateOf, dateBR } = require('../lib/time');
@@ -41,12 +41,6 @@ function find(id) {
   return format(e);
 }
 
-function checkEmailFree(email, exceptId = 0) {
-  if (db.prepare('SELECT 1 FROM users WHERE email = ? AND id <> ?').get(email, exceptId)) {
-    throw new HttpError(409, 'Já existe um usuário com este e-mail (pode estar desativado).');
-  }
-}
-
 // Inclui os desativados: o gestor ainda precisa consultar o histórico deles.
 router.get('/', (req, res) => {
   res.json({
@@ -65,7 +59,7 @@ router.post('/', (req, res) => {
   const hash = bcrypt.hashSync(password, 10);
 
   const id = db.transaction(() => {
-    checkEmailFree(email);
+    checkEmailFree(db, email);
     const at = new Date().toISOString();
     const info = db.prepare(
       "INSERT INTO users (name, email, password_hash, role, must_change_password, created_at) VALUES (?, ?, ?, 'funcionario', 1, ?)"
@@ -91,7 +85,7 @@ router.patch('/:id', (req, res) => {
       email: body.email === undefined ? before.email : readEmail(body.email),
       active: body.active === undefined ? before.active : body.active,
     };
-    checkEmailFree(after.email, before.id);
+    checkEmailFree(db, after.email, before.id);
 
     const log = (action, details) => audit(db, { user: req.user, action, entity: 'user', entityId: before.id, details, ip: req.ip });
     if (after.name !== before.name || after.email !== before.email) {

@@ -11,7 +11,7 @@ cd backend
 npm install
 npm start          # http://localhost:3000  (cria o banco e os dados de exemplo na 1ª vez)
 npm run servico    # início automático no Windows
-npm run gestor     # cria um gestor real (veja "Uso real")
+npm run gestor     # cria o primeiro gestor real (veja "Uso real")
 npm run backup     # faz uma cópia do banco na hora (a diária é automática)
 npm test           # testes da API (banco em memória)
 npm run reset      # apaga o banco (e as sessões) e recria os dados de exemplo; pare o servidor antes
@@ -44,7 +44,7 @@ npm run servico instalar   # liga o servidor e o início automático
 
 - O `.env` vale para todos os comandos (`start`, `gestor`, `backup`, `servico`). Uma variável definida na janela do PowerShell tem prioridade sobre ele.
 - O comando `gestor` se recusa a rodar em um banco com usuários de exemplo, e o servidor avisa ao iniciar com um deles.
-- Para criar outros gestores, rode `npm run gestor` de novo. Se um gestor esqueceu a senha, informe o e-mail dele e o comando oferece gerar outra.
+- O comando cria o primeiro gestor. Os outros podem ser cadastrados pela tela, em Equipe, onde um gestor também gera nova senha para outro. Se o único gestor esqueceu a senha, rode `npm run gestor` de novo e informe o e-mail dele.
 
 Leia também as limitações no fim deste arquivo.
 
@@ -56,6 +56,19 @@ O arquivo `render.yaml` publica uma demonstração gratuita no [Render](https://
 2. Clique em **New** e em **Blueprint**, e autorize o Render a acessar o repositório `REGISTRO-DE-PONTO`.
 3. Escolha o repositório e confirme: as opções já vêm do `render.yaml`.
 4. Quando terminar, o endereço público aparece no painel, no formato `https://controle-de-ponto-xxxx.onrender.com`.
+
+Se a opção **Blueprint** não aparecer, escolha **Web Services** e o mesmo repositório, e preencha à mão:
+
+| Campo | Valor |
+|---|---|
+| Language | `Node` |
+| Branch | `main` |
+| Root Directory | vazio |
+| Build Command | `npm ci --prefix backend` |
+| Start Command | `node backend/src/server.js` |
+| Instance Type | Free |
+| Health Check Path (em Advanced) | `/api/health` |
+| Environment Variables | `NODE_VERSION=24` · `COMPANY_NAME=Cravora` · `COMPANY_TZ=America/Sao_Paulo` · `TRUST_PROXY=1` |
 
 - **Só para demonstração, nunca com dados reais.** O banco começa com os usuários de exemplo, e as senhas deles são fáceis de adivinhar: qualquer pessoa com o link pode entrar, inclusive como gestor.
 - **Os dados somem.** O disco do plano gratuito é temporário: marcações, cadastros e backups voltam ao início quando o serviço reinicia, é atualizado ou fica 15 minutos sem visitas.
@@ -110,7 +123,7 @@ As marcações feitas depois da cópia se perdem. Apagar o `jwt-secret` encerra 
 ## Telas
 
 - **Funcionário:** Ponto (marcação e comprovante), Espelho (com PDF) e Ajustes.
-- **Gestor:** Hoje (quem está trabalhando, em intervalo, atrasado ou ausente agora), Solicitações (aprovar ou rejeitar), Espelho (com PDF e CSV), Equipe (cadastrar, editar, definir jornada, gerar nova senha, desativar, lançar feriados e ausências) e Auditoria.
+- **Gestor:** Hoje (solicitações pendentes, para aprovar ou rejeitar ali mesmo, e quem está trabalhando, em intervalo, atrasado ou ausente agora), Solicitações (abre nas pendentes, com filtro para as já decididas), Espelho (com PDF e CSV), Equipe (cadastrar, editar, gerar nova senha e desativar funcionários e gestores; definir jornada; lançar feriados e ausências) e Auditoria.
 - **Todos:** Trocar senha, no topo da tela.
 
 ## Visual
@@ -139,7 +152,7 @@ A empresa fictícia deste projeto se chama **Cravora**, de "cravar" + "hora" (ho
 
 ### Acessibilidade
 
-Ao criar telas novas, mantenha o padrão: um `h1` por tela, `label` em todo campo, tabelas pela função `table()` e janelas por `openDialog()` (ambas em `lib.js`, já com os rótulos para leitores de tela). Se vários botões iguais aparecerem em uma lista, use `aria-label` com o nome da pessoa ou a data.
+Ao criar telas novas, mantenha o padrão: um `h1` por tela, `label` em todo campo, tabelas pela função `table()` e janelas por `openDialog()` (ambas em `lib.js`, já com os rótulos para leitores de tela). Se vários botões iguais aparecerem em uma lista, use `aria-label` com o nome da pessoa ou a data. Para uma tela que se atualiza sozinha, use `autoRefresh()` (em `app.js`) e só refaça o que mudou, para não tirar o foco de quem usa o teclado.
 
 ## Configuração
 
@@ -176,9 +189,9 @@ REGISTRO-DE-PONTO/
     │   ├── config.js
     │   ├── db/ schema.sql · database.js · seed.js · manager.js
     │   ├── middleware/auth.js # JWT + perfil
-    │   ├── routes/ auth · punches · adjustments · employees · daysOff · manager
+    │   ├── routes/ auth · punches · adjustments · employees · managers · daysOff · manager
     │   └── lib/ time · timesheet · timesheetPdf · today · schedule · holidays · audit · csv · backup · password · rateLimit · secret · userFields · ...
-    └── test/ api · backup · employees · holidays · manager · pdf · punches · ratelimit · schedule · secret · today (.test.js)
+    └── test/ api · backup · employees · holidays · manager · managers · pdf · punches · ratelimit · schedule · secret · today (.test.js)
 ```
 
 ## Histórico de versões (Git)
@@ -232,9 +245,12 @@ Todas as rotas (exceto `login`, `config` e `health`) exigem `Authorization: Bear
 | `POST /api/manager/employees` | gestor | `{name, email, schedule, valid_from}` cadastra (sem `schedule`, usa a padrão); devolve `temporary_password` uma única vez |
 | `PATCH /api/manager/employees/:id` | gestor | altera `name`, `email` e/ou `active` |
 | `PUT /api/manager/employees/:id/schedule` | gestor | `{valid_from, start, break_start, break_end, end, weekdays}` define a jornada a partir da data; `weekdays` de 0 (domingo) a 6 |
+| `POST /api/manager/employees/:id/reset-password` | gestor | gera nova senha provisória |
+| `GET` · `POST /api/manager/managers` | gestor | lista e cadastra gestores: `{name, email}`; devolve `temporary_password` uma única vez |
+| `PATCH /api/manager/managers/:id` | gestor | altera `name`, `email` e/ou `active`; recusa desativar o próprio acesso |
+| `POST /api/manager/managers/:id/reset-password` | gestor | gera nova senha provisória para outro gestor |
 | `GET` · `POST /api/manager/days-off` | gestor | lista e lança feriados e ausências: `{user_id, from, to, reason, note}`; sem `user_id`, vale para todos. A lista traz também `holidays`, os feriados nacionais dos próximos 12 meses |
 | `DELETE /api/manager/days-off/:id` | gestor | remove um lançamento |
-| `POST /api/manager/employees/:id/reset-password` | gestor | gera nova senha provisória |
 | `GET /api/manager/today` | gestor | situação de cada funcionário ativo agora: `counts` (totais) e `people` (situação, jornada, marcações, atraso e o que ficou faltando), mais `backup`: `null` ou o alerta de falha |
 | `POST /api/manager/backup` | gestor | faz a cópia de hoje, se ainda não existir; devolve `backup` (`null` = tudo certo) |
 | `GET /api/manager/timesheet?user_id&from&to` | gestor | espelho por funcionário e período, com saldo e `summary` |
@@ -255,23 +271,26 @@ Tipos de marcação: `entrada`, `saida_intervalo`, `volta_intervalo`, `saida`. P
 - **Banco de horas:** soma dos saldos desde o início da jornada. Dias incompletos ficam de fora até o ajuste, e o dia de hoje só entra depois da saída (o mesmo vale para as horas previstas do período).
 - **Feriados nacionais:** são automáticos, em qualquer ano e sem internet: ninguém leva falta, o banco não é descontado, e quem trabalha ganha as horas como crédito. A lista inclui a Sexta-feira Santa e a Consciência Negra (desde 2024) e fica em `lib/holidays.js`. Em Equipe aparecem os próximos 12 meses. Uma folga do banco de horas que passe por um feriado não desconta esse dia.
 - **Feriados e ausências:** para o resto, o gestor lança em Equipe: feriado estadual ou municipal, Carnaval e Corpus Christi (são pontos facultativos), férias, atestado e folgas. Feriado, férias, atestado e folga abonada não contam como falta. "Folga do banco de horas" desconta a jornada do dia. São dias inteiros, para uma pessoa ou para todos.
-- **Tela Hoje:** abre quando o gestor entra e se atualiza a cada minuto enquanto está visível. Sem marcação, o funcionário aparece como "Atrasado" depois dos 5 minutos de tolerância e como "Não marcou" quando a jornada termina; a falta só entra no espelho no dia seguinte. "Passou do horário" indica que a jornada acabou e a saída não foi marcada: pode ser hora extra ou esquecimento.
+- **Tela Hoje:** abre quando o gestor entra e se atualiza a cada 15 segundos enquanto está visível, assim como a tela Solicitações e a tela Ajustes do funcionário. Um pedido novo, ou a decisão do gestor, aparece sem recarregar a página. Sem marcação, o funcionário aparece como "Atrasado" depois dos 5 minutos de tolerância e como "Não marcou" quando a jornada termina; a falta só entra no espelho no dia seguinte. "Passou do horário" indica que a jornada acabou e a saída não foi marcada: pode ser hora extra ou esquecimento.
 - **Espelho em PDF:** em A4, com jornada, marcações, saldos, totais e linhas para as assinaturas do funcionário e do gestor. Horários ajustados levam `*`, e o original aparece abaixo da tabela. Para o mês fechado, use "Mês passado": um período que inclui hoje sai com o aviso "Período em aberto". Em "todos", cada pessoa começa em uma página nova.
 - **Dia sem intervalo:** com entrada e saída, mas sem nenhuma marcação de intervalo, as horas são somadas sem desconto e o dia aparece como "Sem intervalo", para o gestor conferir.
 - **Correção por ajuste:** o funcionário informa data, tipo, horário e justificativa (mín. 10 caracteres). O gestor aprova ou rejeita; o original permanece e o espelho mostra os dois.
-- **Cadastro e senhas:** funcionário é desativado, nunca apagado. A senha provisória precisa ser trocada no primeiro acesso, e toda troca encerra as sessões abertas.
+- **Cadastro e senhas:** funcionários e gestores são desativados, nunca apagados. A senha provisória precisa ser trocada no primeiro acesso, e toda troca encerra as sessões abertas.
+- **Perfil de acesso:** em Equipe, "Cadastrar pessoa" pergunta se é Funcionário (marca o próprio ponto, vê o próprio espelho e pede ajustes) ou Gestor (acesso a todo o painel, sem marcar ponto nem ter jornada).
+- **Gestores:** um gestor cadastra, edita, desativa e gera nova senha para outros, em Equipe. Ninguém desativa o próprio acesso, então sempre sobra um gestor ativo.
 - **Limite de tentativas:** 5 erros de senha no mesmo e-mail e IP, ou 50 no mesmo IP, bloqueiam por 15 minutos (resposta `429`). O gestor libera o bloqueio do e-mail gerando uma nova senha. A troca de senha aceita 5 erros da senha atual.
 - **Auditoria:** cadastro e senhas (sem gravar a senha), login (com falhas e bloqueios), marcação, pedido, aprovação/rejeição e exportação em CSV ou PDF pelo gestor, sempre com usuário e data/hora do servidor.
 
 ## Limitações do protótipo
 
-- A tela cadastra só funcionários. Gestores são criados pelo comando `npm run gestor`, e não há como desativar um gestor.
+- O perfil é escolhido no cadastro e não muda depois. Para promover um funcionário, cadastre um acesso de gestor com outro e-mail.
+- Todos os gestores têm o mesmo acesso: não há níveis de permissão. O primeiro gestor é criado pelo comando `npm run gestor`.
 - Não há "esqueci minha senha" por e-mail: o gestor gera uma senha provisória.
 - O app não marca ponto sem conexão, de propósito: o horário precisa vir do servidor.
 - Instalar o app no celular exige HTTPS. Em `http://` ele abre no navegador, mas não instala (exceto em `localhost`).
 - Até 4 marcações por dia (um intervalo só), sem turno que atravesse a meia-noite.
 - O banco de horas só acumula: não há lançamento de horas pagas, prazo de validade, nem percentuais (50%, 100%) ou adicional noturno.
-- A tela Hoje não envia avisos: o gestor precisa estar com ela aberta.
+- Não há avisos por e-mail nem notificações: o gestor só vê um pedido novo, e o funcionário só vê a decisão, com o app aberto.
 - O PDF é um documento interno: não traz CPF nem CNPJ (o sistema não guarda esses dados), não tem assinatura digital e não foi validado com as exigências da Portaria MTP 671/2021.
 - Só os feriados nacionais são automáticos, e não há como desligar um deles. Se uma lei criar ou mudar um feriado, atualize `lib/holidays.js`.
 - As ausências valem para o dia inteiro (não há atestado de meio período).

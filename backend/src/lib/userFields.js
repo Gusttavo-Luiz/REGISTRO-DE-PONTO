@@ -13,4 +13,10 @@ function readEmail(value) {
   return email;
 }
 
-module.exports = { readName, readEmail };
+function checkEmailFree(db, email, exceptId = 0) {
+  if (db.prepare('SELECT 1 FROM users WHERE email = ? AND id <> ?').get(email, exceptId)) {
+    throw new HttpError(409, 'Já existe um usuário com este e-mail (pode estar desativado).');
+  }
+}
+
+module.exports = { readName, readEmail, checkEmailFree };

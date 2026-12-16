@@ -377,12 +377,11 @@ function adjustmentItem(a, { manager = false, onDecide } = {}) {
 }
 
 async function myAdjustmentsView(params) {
-  const list = h('div');
+  const list = requestList(null, () => 'Você ainda não fez nenhuma solicitação.');
+  const stale = h('p', { class: 'form-error collapse', role: 'alert' });
   const load = async () => {
-    const { adjustments } = await get('/adjustments');
-    list.replaceChildren(adjustments.length
-      ? h('ul', { class: 'requests' }, adjustments.map((a) => adjustmentItem(a)))
-      : h('p', { class: 'empty' }, 'Você ainda não fez nenhuma solicitação.'));
+    list.show((await get('/adjustments')).adjustments);
+    stale.textContent = '';
   };
 
   const date = h('input', { type: 'date', id: 'adj-date', max: today(), value: params.get('data') || today(), required: true });
@@ -415,12 +414,42 @@ async function myAdjustmentsView(params) {
     error, submit);
 
   await load();
+  // A decisão do gestor aparece sozinha; o formulário não é tocado.
+  autoRefresh(list.box, load, (e) => { stale.textContent = `${e.message} A lista abaixo pode estar desatualizada.`; });
   return h('section', {}, h('h1', {}, 'Ajustes'),
-    h('div', { class: 'split' }, form, h('div', {}, h('h2', {}, 'Minhas solicitações'), list)));
+    h('div', { class: 'split' }, form, h('div', {}, h('h2', {}, 'Minhas solicitações'), stale, list.box)));
+}
+
+// ---------- Atualização automática ----------
+const REFRESH_MS = 15_000;
+
+// Recarrega sozinha enquanto a tela estiver aberta e visível; para quando ela sai da página.
+function autoRefresh(el, load, failed) {
+  const stop = () => { clearInterval(timer); document.removeEventListener('visibilitychange', tick); };
+  const tick = () => {
+    if (!el.isConnected) stop();
+    else if (!document.hidden) load().catch(failed);
+  };
+  const timer = setInterval(tick, REFRESH_MS);
+  document.addEventListener('visibilitychange', tick);
+}
+
+// Lista de solicitações; com `onDecide`, mostra os botões do gestor. Só é refeita quando muda, para não tirar o foco nem repetir no leitor de tela.
+function requestList(onDecide, emptyText) {
+  const box = h('div', { 'aria-live': 'polite' });
+  let shown;
+  const show = (adjustments) => {
+    const key = JSON.stringify([adjustments, emptyText()]);
+    if (key === shown) return;
+    shown = key;
+    box.replaceChildren(adjustments.length
+      ? h('ul', { class: 'requests' }, adjustments.map((a) => adjustmentItem(a, { manager: Boolean(onDecide), onDecide })))
+      : h('p', { class: 'empty' }, emptyText()));
+  };
+  return { box, show };
 }
 
 // ---------- Gestor: hoje ----------
-const REFRESH_MS = 60_000;
 const SITUATION_TAG = { atrasado: 'bad', sem_marcacao: 'bad', trabalhando: 'ok', intervalo: 'warn' };
 
 function todayBoard({ date, time, counts, people }) {
@@ -476,44 +505,45 @@ async function todayView() {
   const out = h('div');
   const backup = backupAlert();
   const stale = h('p', { class: 'form-error collapse', role: 'alert' });
+  const requests = requestList(() => load(), () => 'Nenhuma solicitação pendente.');
   const load = async () => {
-    const [data] = await Promise.all([get('/manager/today'), refreshBadge()]);
+    const [data, pending] = await Promise.all([get('/manager/today'), refreshBadge()]);
     // A lista é refeita: devolve o foco de quem navega pelo teclado.
     const href = out.contains(document.activeElement) && document.activeElement.getAttribute('href');
     backup.show(data.backup);
+    requests.show(pending);
     out.replaceChildren(todayBoard(data));
     if (href) out.querySelector(`a[href="${href}"]`)?.focus({ preventScroll: true });
     stale.textContent = '';
   };
-  const failed = (e) => { stale.textContent = `${e.message} A lista abaixo pode estar desatualizada.`; };
+  const failed = (e) => { stale.textContent = `${e.message} As informações abaixo podem estar desatualizadas.`; };
   await load();
 
-  // Atualiza sozinha enquanto a tela estiver aberta e visível.
-  const tick = () => { if (!document.hidden) load().catch(failed); };
-  const stop = () => { clearInterval(timer); document.removeEventListener('visibilitychange', onShow); };
-  const guarded = () => (out.isConnected ? tick() : stop());
-  const onShow = () => guarded();
-  const timer = setInterval(guarded, REFRESH_MS);
-  document.addEventListener('visibilitychange', onShow);
+  autoRefresh(out, load, failed);
 
   return h('section', {},
     h('div', { class: 'title-row' }, h('h1', {}, 'Hoje'),
       h('button', { class: 'btn', onclick: (ev) => busy(ev.currentTarget, load, failed) }, 'Atualizar')),
-    backup.box, stale, out);
+    backup.box, stale,
+    h('h2', {}, 'Solicitações pendentes'), requests.box,
+    h('h2', { class: 'section-gap' }, 'Equipe agora'), out);
 }
 
 // ---------- Gestor: solicitações ----------
+// Atualiza o número no menu e devolve as solicitações pendentes.
 async function refreshBadge() {
-  if (session.user?.role !== 'gestor') return;
+  if (session.user?.role !== 'gestor') return [];
   const { adjustments } = await get('/adjustments?status=pendente');
   const badge = document.getElementById('pending');
-  if (!badge) return;
+  if (!badge) return adjustments;
   badge.replaceChildren(String(adjustments.length), h('span', { class: 'sr' }, adjustments.length === 1 ? ' pendente' : ' pendentes'));
   badge.hidden = adjustments.length === 0;
+  return adjustments;
 }
 
 async function reviewView() {
-  const list = h('div', { 'aria-live': 'polite' });
+  const list = requestList(() => load(), () => (status.value === 'pendente' ? 'Nenhuma solicitação pendente.' : 'Nenhuma solicitação encontrada.'));
+  const stale = h('p', { class: 'form-error collapse', role: 'alert' });
   const status = h('select', { id: 'status', onchange: () => load().catch((e) => toast(e.message, true)) },
     h('option', { value: 'pendente' }, 'Pendentes'), h('option', { value: 'aprovado' }, 'Aprovadas'),
     h('option', { value: 'rejeitado' }, 'Rejeitadas'), h('option', { value: '' }, 'Todas'));
@@ -521,14 +551,14 @@ async function reviewView() {
     const wanted = status.value;
     const [{ adjustments }] = await Promise.all([get(`/adjustments${wanted ? `?status=${wanted}` : ''}`), refreshBadge()]);
     if (wanted !== status.value) return; // o filtro mudou enquanto carregava
-    list.replaceChildren(adjustments.length
-      ? h('ul', { class: 'requests' }, adjustments.map((a) => adjustmentItem(a, { manager: true, onDecide: load })))
-      : h('p', { class: 'empty' }, wanted === 'pendente' ? 'Nenhuma solicitação pendente.' : 'Nenhuma solicitação encontrada.'));
+    list.show(adjustments);
+    stale.textContent = '';
   };
   await load();
+  autoRefresh(list.box, load, (e) => { stale.textContent = `${e.message} A lista abaixo pode estar desatualizada.`; });
   return h('section', {}, h('h1', {}, 'Solicitações de ajuste'),
     h('h2', { class: 'sr' }, 'Lista de solicitações'),
-    h('div', { class: 'filter' }, h('div', { class: 'field' }, h('label', { for: 'status' }, 'Mostrar'), status)), list);
+    h('div', { class: 'filter' }, h('div', { class: 'field' }, h('label', { for: 'status' }, 'Mostrar'), status)), stale, list.box);
 }
 
 function decide(a, action, onDone) {
@@ -554,33 +584,50 @@ function decide(a, action, onDone) {
     h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn', onclick: () => d.close() }, 'Cancelar'), ok)));
 }
 
-// ---------- Gestor: cadastro de funcionários ----------
+// ---------- Gestor: cadastro de funcionários e gestores ----------
+const EMPLOYEE = { path: '/manager/employees', key: 'employee', noun: 'funcionário', Noun: 'Funcionário' };
+const MANAGER = { path: '/manager/managers', key: 'manager', noun: 'gestor', Noun: 'Gestor' };
 const optionName = (e) => (e.active ? e.name : `${e.name} (desativado)`);
+
+// Um cartão do cadastro. O próprio gestor não se desativa, e troca a senha em "Trocar senha".
+function personItem(kind, p, load) {
+  const self = p.id === session.user.id;
+  return h('li', { class: 'request person' },
+    h('div', {},
+      h('strong', {}, p.name), ' ',
+      self && h('span', { class: 'tag' }, 'Você'),
+      !p.active ? h('span', { class: 'tag bad' }, 'Desativado') : p.must_change_password && h('span', { class: 'tag warn' }, 'Senha provisória'),
+      h('p', { class: 'muted small why' }, p.email),
+      kind === EMPLOYEE && h('p', { class: 'small' }, p.schedule ? p.schedule.text : 'Sem jornada')),
+    h('div', { class: 'actions' },
+      h('button', { class: 'btn', 'aria-label': `Editar ${p.name}`, onclick: () => editPerson(kind, p, load) }, 'Editar'),
+      kind === EMPLOYEE && p.active && h('button', { class: 'btn', 'aria-label': `Jornada de ${p.name}`, onclick: () => editSchedule(p, load) }, 'Jornada'),
+      !self && p.active && h('button', { class: 'btn', 'aria-label': `Nova senha para ${p.name}`, onclick: () => resetPassword(kind, p, load) }, 'Nova senha'),
+      !self && h('button', { class: 'btn', 'aria-label': `${p.active ? 'Desativar' : 'Reativar'} ${p.name}`, onclick: () => togglePerson(kind, p, load) }, p.active ? 'Desativar' : 'Reativar')));
+}
 
 async function employeesView() {
   const list = h('div', { 'aria-live': 'polite' });
   const load = async () => {
     const { employees } = await get('/manager/employees');
-    const item = (e) => h('li', { class: 'request person' },
-      h('div', {},
-        h('strong', {}, e.name), ' ',
-        !e.active ? h('span', { class: 'tag bad' }, 'Desativado') : e.must_change_password && h('span', { class: 'tag warn' }, 'Senha provisória'),
-        h('p', { class: 'muted small why' }, e.email),
-        h('p', { class: 'small' }, e.schedule ? e.schedule.text : 'Sem jornada')),
-      h('div', { class: 'actions' },
-        h('button', { class: 'btn', 'aria-label': `Editar ${e.name}`, onclick: () => editEmployee(e, load) }, 'Editar'),
-        e.active && h('button', { class: 'btn', 'aria-label': `Jornada de ${e.name}`, onclick: () => editSchedule(e, load) }, 'Jornada'),
-        e.active && h('button', { class: 'btn', 'aria-label': `Nova senha para ${e.name}`, onclick: () => resetPassword(e, load) }, 'Nova senha'),
-        h('button', { class: 'btn', 'aria-label': `${e.active ? 'Desativar' : 'Reativar'} ${e.name}`, onclick: () => toggleEmployee(e, load) }, e.active ? 'Desativar' : 'Reativar')));
-    list.replaceChildren(employees.length ? h('ul', { class: 'requests' }, employees.map(item))
+    list.replaceChildren(employees.length ? h('ul', { class: 'requests' }, employees.map((e) => personItem(EMPLOYEE, e, load)))
       : h('p', { class: 'empty' }, 'Nenhum funcionário cadastrado.'));
   };
+  const managers = h('div', { 'aria-live': 'polite' });
+  const loadManagers = async () => {
+    const { managers: all } = await get('/manager/managers');
+    managers.replaceChildren(h('ul', { class: 'requests' }, all.map((m) => personItem(MANAGER, m, loadManagers))));
+  };
   const off = h('div', { 'aria-live': 'polite' });
-  await Promise.all([load(), loadDaysOff(off), refreshBadge()]);
+  await Promise.all([load(), loadManagers(), loadDaysOff(off), refreshBadge()]);
   return h('section', {},
-    h('div', { class: 'title-row' }, h('h1', {}, 'Funcionários'),
-      h('button', { class: 'btn primary', onclick: () => editEmployee(null, load) }, 'Cadastrar funcionário')),
+    h('div', { class: 'title-row' }, h('h1', {}, 'Equipe'),
+      h('button', { class: 'btn primary', onclick: () => createPerson((kind) => (kind === MANAGER ? loadManagers() : load())) }, 'Cadastrar pessoa')),
+    h('h2', {}, 'Funcionários'),
     list,
+    h('h2', { class: 'section-gap' }, 'Gestores'),
+    h('p', { class: 'muted small' }, 'Gestores têm acesso a todo o painel, inclusive a este cadastro. Eles não marcam ponto.'),
+    managers,
     h('div', { class: 'title-row section-gap' }, h('h2', {}, 'Feriados e ausências'),
       h('button', { class: 'btn', onclick: () => addDayOff(off) }, 'Adicionar')),
     h('p', { class: 'muted small' }, 'Os feriados nacionais já são automáticos. Lance aqui os estaduais, os municipais, o Carnaval e as ausências. Esses dias não contam como falta. Só a "Folga do banco de horas" desconta do saldo.'),
@@ -713,63 +760,95 @@ function formDialog({ title, body, button, danger = false, action }) {
     h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn', onclick: () => d.close() }, 'Cancelar'), ok)));
 }
 
-function editEmployee(employee, onDone) {
-  const name = h('input', { id: 'emp-name', required: true, minlength: 2, maxlength: 100, autocomplete: 'off', value: employee?.name });
-  const email = h('input', { type: 'email', id: 'emp-email', required: true, maxlength: 254, autocomplete: 'off', value: employee?.email });
-  const schedule = employee ? null : scheduleFields(null, 'Começa em');
+function personFields(person) {
+  const name = h('input', { id: 'emp-name', required: true, minlength: 2, maxlength: 100, autocomplete: 'off', value: person?.name });
+  const email = h('input', { type: 'email', id: 'emp-email', required: true, maxlength: 254, autocomplete: 'off', value: person?.email });
+  return {
+    els: [h('label', { for: 'emp-name' }, 'Nome completo'), name, h('label', { for: 'emp-email' }, 'E-mail (usado para entrar)'), email],
+    value: () => ({ name: name.value, email: email.value }),
+  };
+}
+
+// Cadastro único: o perfil define o acesso, e só funcionário tem jornada.
+function createPerson(onDone) {
+  const fields = personFields();
+  const schedule = scheduleFields(null, 'Começa em');
+  const hint = h('p', { class: 'muted small', id: 'emp-role-hint', 'aria-live': 'polite' });
+  const role = h('select', { id: 'emp-role', 'aria-describedby': 'emp-role-hint', onchange: () => toggle() },
+    h('option', { value: 'funcionario' }, 'Funcionário'), h('option', { value: 'gestor' }, 'Gestor'));
+  const kind = () => (role.value === 'gestor' ? MANAGER : EMPLOYEE);
+  const toggle = () => {
+    const manager = kind() === MANAGER;
+    hint.textContent = manager
+      ? 'Acesso a todo o painel: aprova solicitações, vê o ponto de todos e cadastra pessoas. Não marca ponto.'
+      : 'Acesso simples: marca o próprio ponto, vê o próprio espelho e pede ajustes.';
+    schedule.el.hidden = manager;
+    schedule.el.disabled = manager; // desabilitado não bloqueia o envio
+  };
+  toggle();
   formDialog({
-    title: employee ? 'Editar funcionário' : 'Cadastrar funcionário',
-    button: employee ? 'Salvar' : 'Cadastrar',
-    body: [h('label', { for: 'emp-name' }, 'Nome completo'), name, h('label', { for: 'emp-email' }, 'E-mail (usado para entrar)'), email, schedule && schedule.el].filter(Boolean),
+    title: 'Cadastrar pessoa', button: 'Cadastrar',
+    body: [...fields.els, h('label', { for: 'emp-role' }, 'Perfil de acesso'), role, hint, schedule.el],
     action: async (close) => {
-      const data = { name: name.value, email: email.value };
-      if (employee) {
-        await patch(`/manager/employees/${employee.id}`, data);
-        close();
-        toast('Cadastro atualizado.');
-      } else {
-        const result = await post('/manager/employees', { ...data, schedule: schedule.value(), valid_from: schedule.from() });
-        close();
-        showTemporaryPassword(result);
+      const k = kind();
+      const result = await post(k.path, { ...fields.value(), ...(k === EMPLOYEE ? { schedule: schedule.value(), valid_from: schedule.from() } : {}) });
+      close();
+      showTemporaryPassword(result[k.key], result.temporary_password);
+      await onDone(k);
+    },
+  });
+}
+
+function editPerson(kind, person, onDone) {
+  const fields = personFields(person);
+  formDialog({
+    title: `Editar ${kind.noun}`, button: 'Salvar', body: fields.els,
+    action: async (close) => {
+      const saved = (await patch(`${kind.path}/${person.id}`, fields.value()))[kind.key];
+      close();
+      if (saved.id === session.user.id) { // mudou o próprio cadastro: acerta o topo da tela
+        Object.assign(session.user, { name: saved.name, email: saved.email });
+        app.querySelector('.who span').textContent = saved.name;
       }
+      toast('Cadastro atualizado.');
       await onDone();
     },
   });
 }
 
-function resetPassword(e, onDone) {
+function resetPassword(kind, e, onDone) {
   formDialog({
     title: 'Gerar nova senha?', button: 'Gerar senha',
     body: h('p', {}, `A senha atual de ${e.name} deixa de valer e os acessos abertos são encerrados.`),
     action: async (close) => {
-      const result = await post(`/manager/employees/${e.id}/reset-password`);
+      const result = await post(`${kind.path}/${e.id}/reset-password`);
       close();
-      showTemporaryPassword(result);
+      showTemporaryPassword(result[kind.key], result.temporary_password);
       await onDone();
     },
   });
 }
 
-function toggleEmployee(e, onDone) {
+function togglePerson(kind, e, onDone) {
   formDialog({
-    title: e.active ? 'Desativar funcionário?' : 'Reativar funcionário?', button: e.active ? 'Desativar' : 'Reativar', danger: e.active,
+    title: `${e.active ? 'Desativar' : 'Reativar'} ${kind.noun}?`, button: e.active ? 'Desativar' : 'Reativar', danger: e.active,
     body: h('p', {}, e.active
-      ? `${e.name} perde o acesso na hora. As marcações continuam no espelho e na auditoria.`
+      ? `${e.name} perde o acesso na hora. ${kind === EMPLOYEE ? 'As marcações continuam no espelho e na auditoria.' : 'O que já fez continua na auditoria.'}`
       : `${e.name} volta a entrar com a senha que já tinha.`),
     action: async (close) => {
-      await patch(`/manager/employees/${e.id}`, { active: !e.active });
+      await patch(`${kind.path}/${e.id}`, { active: !e.active });
       close();
-      toast(e.active ? 'Funcionário desativado.' : 'Funcionário reativado.');
+      toast(`${kind.Noun} ${e.active ? 'desativado' : 'reativado'}.`);
       await onDone();
     },
   });
 }
 
-function showTemporaryPassword({ employee, temporary_password: password }) {
+function showTemporaryPassword(person, password) {
   const d = openDialog('confirm',
     h('h2', {}, 'Senha provisória'),
-    h('p', {}, `Entregue a ${employee.name}. Ela só aparece agora e será trocada no primeiro acesso.`),
-    h('dl', {}, h('dt', {}, 'E-mail'), h('dd', {}, employee.email), h('dt', {}, 'Senha'), h('dd', { class: 'secret' }, password)),
+    h('p', {}, `Entregue a ${person.name}. Ela só aparece agora e será trocada no primeiro acesso.`),
+    h('dl', {}, h('dt', {}, 'E-mail'), h('dd', {}, person.email), h('dt', {}, 'Senha'), h('dd', { class: 'secret' }, password)),
     h('div', { class: 'actions' },
       // A área de transferência só existe em https ou localhost.
       navigator.clipboard && h('button', {
@@ -812,13 +891,13 @@ const ACTIONS = {
   FUNCIONARIO_DESATIVADO: 'Desativou funcionário', FUNCIONARIO_REATIVADO: 'Reativou funcionário',
   JORNADA_DEFINIDA: 'Definiu jornada', AUSENCIA_CRIADA: 'Lançou ausência', AUSENCIA_REMOVIDA: 'Removeu ausência',
   BACKUP_CRIADO: 'Backup criado', BACKUP_FALHOU: 'Falha no backup',
-  GESTOR_CRIADO: 'Criou gestor', SENHA_REDEFINIDA: 'Gerou nova senha', SENHA_ALTERADA: 'Trocou a própria senha',
+  GESTOR_CRIADO: 'Cadastrou gestor', GESTOR_ALTERADO: 'Editou gestor', GESTOR_DESATIVADO: 'Desativou gestor', GESTOR_REATIVADO: 'Reativou gestor', SENHA_REDEFINIDA: 'Gerou nova senha', SENHA_ALTERADA: 'Trocou a própria senha',
   TROCA_SENHA_BLOQUEADA: 'Troca de senha bloqueada',
 };
 const AUDIT_LIMIT = 500;
 
 async function auditView() {
-  const { employees } = await get('/manager/employees');
+  const [{ employees }, { managers }] = await Promise.all([get('/manager/employees'), get('/manager/managers')]);
   const names = new Map(employees.map((e) => [String(e.id), e.name]));
   const describe = ({ action, details: d }) => {
     if (!d) return '';
@@ -829,7 +908,7 @@ async function auditView() {
     if (action === 'LOGIN_BLOQUEADO') return `${d.email} · ${d.scope === 'ip' ? 'muitas falhas neste IP' : 'muitas falhas neste e-mail'}`;
     if (action === 'CSV_EXPORTADO' || action === 'PDF_EXPORTADO') return `${names.get(String(d.user_id)) || 'Todos'} · ${dateBR(d.from)} a ${dateBR(d.to)}`;
     if (action === 'PONTO_REGISTRADO') return `${LABEL[d.type]} · ${d.receipt_code}${d.skipped ? ` · sem registrar: ${d.skipped.map((t) => LABEL[t].toLowerCase()).join(', ')}` : ''}`;
-    if (action === 'FUNCIONARIO_ALTERADO') return `${d.before.name} (${d.before.email}) → ${d.after.name} (${d.after.email})`;
+    if (action === 'FUNCIONARIO_ALTERADO' || action === 'GESTOR_ALTERADO') return `${d.before.name} (${d.before.email}) → ${d.after.name} (${d.after.email})`;
     if (action === 'FUNCIONARIO_CRIADO' || action === 'GESTOR_CRIADO') return `${d.name} · ${d.email}`;
     if (d.name) return d.name;
     return [names.get(String(d.employee_id)), LABEL[d.punch_type], d.new_recorded_at && dateTime(d.new_recorded_at), d.note || d.justification]
@@ -837,7 +916,8 @@ async function auditView() {
   };
 
   const who = h('select', { id: 'employee' }, h('option', { value: '' }, 'Todos'),
-    h('option', { value: session.user.id }, session.user.name), employees.map((e) => h('option', { value: e.id }, optionName(e))));
+    h('optgroup', { label: 'Gestores' }, managers.map((m) => h('option', { value: m.id }, optionName(m)))),
+    h('optgroup', { label: 'Funcionários' }, employees.map((e) => h('option', { value: e.id }, optionName(e)))));
   const filter = periodFilter({ from: addDays(today(), -7), to: today() }, async (range) => {
     const q = new URLSearchParams({ ...range, limit: AUDIT_LIMIT, ...(who.value ? { user_id: who.value } : {}) });
     const { entries } = await get(`/manager/audit?${q}`);
