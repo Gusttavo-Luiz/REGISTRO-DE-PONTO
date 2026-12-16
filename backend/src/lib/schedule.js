@@ -47,6 +47,11 @@ function dayOffAt(list, date) {
   return own || general || null;
 }
 
+// Quem tem espelho: funcionários e gestores que já foram funcionários. Só funcionário recebe jornada,
+// e ela nunca é apagada, então a jornada de um gestor indica que ele foi promovido. Use em consultas a "users".
+const PROMOTED = "(role = 'gestor' AND EXISTS (SELECT 1 FROM schedules s WHERE s.user_id = users.id))";
+const HAS_TIMESHEET = `(role = 'funcionario' OR ${PROMOTED})`;
+
 // ---------- Validação ----------
 function readSchedule(input) {
   const i = input && typeof input === 'object' ? input : {};
@@ -89,12 +94,12 @@ function replaceSchedule(db, userId, validFrom, s, createdBy) {
   return replaced;
 }
 
-// Desativado: a partir de amanhã não há dias previstos (senão acumularia faltas).
-function suspendSchedule(db, userId, createdBy) {
+// Desativado ou promovido: a partir da data (amanhã, se omitida) não há dias previstos, senão acumularia faltas.
+function suspendSchedule(db, userId, createdBy, from = addDays(workDateOf(new Date()), 1)) {
   const today = workDateOf(new Date());
   dropAfter(db, userId, today);
   const current = scheduleAt(listSchedules(db, userId), today) || DEFAULT;
-  saveSchedule(db, userId, addDays(today, 1), { ...current, weekdays: '' }, createdBy);
+  saveSchedule(db, userId, from, { ...current, weekdays: '' }, createdBy);
 }
 // Reativado: volta a valer, a partir de hoje, a última jornada que tinha dias de trabalho.
 function resumeSchedule(db, userId, createdBy) {
@@ -120,6 +125,6 @@ function ensureSchedules(db) {
 }
 
 module.exports = {
-  DEFAULT, DAY_OFF, WEEKDAYS, toMinutes, breakMinutes, scheduleMinutes, isWorkday, describeSchedule, listSchedules, scheduleAt,
+  DEFAULT, DAY_OFF, WEEKDAYS, PROMOTED, HAS_TIMESHEET, toMinutes, breakMinutes, scheduleMinutes, isWorkday, describeSchedule, listSchedules, scheduleAt,
   listDaysOff, dayOffAt, dayOffLabel, readSchedule, readStartDate, saveSchedule, replaceSchedule, suspendSchedule, resumeSchedule, ensureSchedules,
 };

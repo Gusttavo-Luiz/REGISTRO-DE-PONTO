@@ -371,7 +371,8 @@ function adjustmentItem(a, { manager = false, onDecide } = {}) {
     h('p', { class: 'muted small' }, `Solicitado em ${dateTime(a.created_at)}`,
       a.reviewed_at && ` · ${a.status} por ${a.reviewed_by_name} em ${dateTime(a.reviewed_at)}`),
     a.review_note && h('p', { class: 'small why' }, `Observação do gestor: ${a.review_note}`),
-    manager && a.status === 'pendente' && h('div', { class: 'actions' },
+    manager && a.status === 'pendente' && a.user_id === session.user.id && h('p', { class: 'small' }, 'Esta solicitação é sua: outro gestor precisa decidir.'),
+    manager && a.status === 'pendente' && a.user_id !== session.user.id && h('div', { class: 'actions' },
       h('button', { class: 'btn', 'aria-label': `Rejeitar solicitação de ${a.user_name}`, onclick: () => decide(a, 'reject', onDecide) }, 'Rejeitar'),
       h('button', { class: 'btn primary', 'aria-label': `Aprovar solicitação de ${a.user_name}`, onclick: () => decide(a, 'approve', onDecide) }, 'Aprovar')));
 }
@@ -590,7 +591,7 @@ const MANAGER = { path: '/manager/managers', key: 'manager', noun: 'gestor', Nou
 const optionName = (e) => (e.active ? e.name : `${e.name} (desativado)`);
 
 // Um cartão do cadastro. O próprio gestor não se desativa, e troca a senha em "Trocar senha".
-function personItem(kind, p, load) {
+function personItem(kind, p, load, onPromoted) {
   const self = p.id === session.user.id;
   return h('li', { class: 'request person' },
     h('div', {},
@@ -602,6 +603,7 @@ function personItem(kind, p, load) {
     h('div', { class: 'actions' },
       h('button', { class: 'btn', 'aria-label': `Editar ${p.name}`, onclick: () => editPerson(kind, p, load) }, 'Editar'),
       kind === EMPLOYEE && p.active && h('button', { class: 'btn', 'aria-label': `Jornada de ${p.name}`, onclick: () => editSchedule(p, load) }, 'Jornada'),
+      onPromoted && p.active && h('button', { class: 'btn', 'aria-label': `Promover ${p.name} a gestor`, onclick: () => promotePerson(p, onPromoted) }, 'Promover'),
       !self && p.active && h('button', { class: 'btn', 'aria-label': `Nova senha para ${p.name}`, onclick: () => resetPassword(kind, p, load) }, 'Nova senha'),
       !self && h('button', { class: 'btn', 'aria-label': `${p.active ? 'Desativar' : 'Reativar'} ${p.name}`, onclick: () => togglePerson(kind, p, load) }, p.active ? 'Desativar' : 'Reativar')));
 }
@@ -610,7 +612,7 @@ async function employeesView() {
   const list = h('div', { 'aria-live': 'polite' });
   const load = async () => {
     const { employees } = await get('/manager/employees');
-    list.replaceChildren(employees.length ? h('ul', { class: 'requests' }, employees.map((e) => personItem(EMPLOYEE, e, load)))
+    list.replaceChildren(employees.length ? h('ul', { class: 'requests' }, employees.map((e) => personItem(EMPLOYEE, e, load, () => Promise.all([load(), loadManagers()]))))
       : h('p', { class: 'empty' }, 'Nenhum funcionário cadastrado.'));
   };
   const managers = h('div', { 'aria-live': 'polite' });
@@ -844,6 +846,22 @@ function togglePerson(kind, e, onDone) {
   });
 }
 
+function promotePerson(e, onDone) {
+  formDialog({
+    title: 'Promover a gestor?', button: 'Promover',
+    body: [
+      h('p', {}, `${e.name} passa a ter acesso a todo o painel e deixa de marcar ponto. O histórico continua no Espelho, e o e-mail e a senha não mudam.`),
+      h('p', {}, 'Se faltar algum ajuste em dias anteriores, a pessoa deve pedir antes da promoção. Não há como voltar a funcionário.'),
+    ],
+    action: async (close) => {
+      await post(`/manager/employees/${e.id}/promote`);
+      close();
+      toast(`${e.name} agora é gestor(a).`);
+      await onDone();
+    },
+  });
+}
+
 function showTemporaryPassword(person, password) {
   const d = openDialog('confirm',
     h('h2', {}, 'Senha provisória'),
@@ -860,10 +878,12 @@ function showTemporaryPassword(person, password) {
 
 // ---------- Gestor: espelho e exportação ----------
 async function teamTimesheetView(params) {
-  const { employees } = await get('/manager/employees');
-  if (!employees.length) return h('p', { class: 'empty' }, 'Nenhum funcionário cadastrado.');
-  const who = h('select', { id: 'employee' }, employees.map((e) => h('option', { value: e.id }, optionName(e))));
-  if (employees.some((e) => String(e.id) === params.get('funcionario'))) who.value = params.get('funcionario');
+  const { employees, promoted } = await get('/manager/employees');
+  const people = [...employees, ...promoted];
+  if (!people.length) return h('p', { class: 'empty' }, 'Nenhum funcionário cadastrado.');
+  const who = h('select', { id: 'employee' }, employees.map((e) => h('option', { value: e.id }, optionName(e))),
+    promoted.length > 0 && h('optgroup', { label: 'Promovidos a gestor' }, promoted.map((p) => h('option', { value: p.id }, optionName(p)))));
+  if (people.some((e) => String(e.id) === params.get('funcionario'))) who.value = params.get('funcionario');
   const filter = periodFilter(monthRange(), async (range) => {
     return timesheetTable(await get(`/manager/timesheet?${new URLSearchParams({ user_id: who.value, ...range })}`));
   }, { label: 'Funcionário', el: who });
@@ -888,7 +908,7 @@ const ACTIONS = {
   LOGIN: 'Entrou no sistema', LOGIN_FALHA: 'Falha de login', LOGIN_BLOQUEADO: 'Login bloqueado', PONTO_REGISTRADO: 'Registrou ponto',
   AJUSTE_SOLICITADO: 'Solicitou ajuste', AJUSTE_APROVADO: 'Aprovou ajuste', AJUSTE_REJEITADO: 'Rejeitou ajuste',
   CSV_EXPORTADO: 'Exportou CSV', PDF_EXPORTADO: 'Exportou PDF', FUNCIONARIO_CRIADO: 'Cadastrou funcionário', FUNCIONARIO_ALTERADO: 'Editou funcionário',
-  FUNCIONARIO_DESATIVADO: 'Desativou funcionário', FUNCIONARIO_REATIVADO: 'Reativou funcionário',
+  FUNCIONARIO_DESATIVADO: 'Desativou funcionário', FUNCIONARIO_REATIVADO: 'Reativou funcionário', FUNCIONARIO_PROMOVIDO: 'Promoveu a gestor',
   JORNADA_DEFINIDA: 'Definiu jornada', AUSENCIA_CRIADA: 'Lançou ausência', AUSENCIA_REMOVIDA: 'Removeu ausência',
   BACKUP_CRIADO: 'Backup criado', BACKUP_FALHOU: 'Falha no backup',
   GESTOR_CRIADO: 'Cadastrou gestor', GESTOR_ALTERADO: 'Editou gestor', GESTOR_DESATIVADO: 'Desativou gestor', GESTOR_REATIVADO: 'Reativou gestor', SENHA_REDEFINIDA: 'Gerou nova senha', SENHA_ALTERADA: 'Trocou a própria senha',
@@ -898,7 +918,7 @@ const AUDIT_LIMIT = 500;
 
 async function auditView() {
   const [{ employees }, { managers }] = await Promise.all([get('/manager/employees'), get('/manager/managers')]);
-  const names = new Map(employees.map((e) => [String(e.id), e.name]));
+  const names = new Map([...employees, ...managers].map((e) => [String(e.id), e.name]));
   const describe = ({ action, details: d }) => {
     if (!d) return '';
     if (d.text) return d.text;

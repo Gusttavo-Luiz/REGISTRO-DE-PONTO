@@ -97,6 +97,8 @@ function review(decision) {
       const adj = db.prepare('SELECT * FROM adjustment_requests WHERE id = ?').get(id);
       if (!adj) throw new HttpError(404, 'Solicitação não encontrada');
       if (adj.status !== 'pendente') throw new HttpError(409, 'Esta solicitação já foi decidida.');
+      // Quem foi promovido pode ter deixado um pedido pendente.
+      if (adj.user_id === req.user.id) throw new HttpError(403, 'Você não pode decidir a sua própria solicitação. Peça a outro gestor.');
 
       if (decision === 'aprovado') {
         const conflict = checkAdjustmentFits(db, adj); // o dia pode ter mudado desde o pedido

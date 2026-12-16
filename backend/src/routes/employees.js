@@ -10,8 +10,9 @@ const { unblockUser } = require('../lib/rateLimit');
 const { audit } = require('../lib/audit');
 const { workDateOf, dateBR } = require('../lib/time');
 const {
-  DEFAULT, describeSchedule, listSchedules, scheduleAt, readSchedule, readStartDate, saveSchedule, replaceSchedule, suspendSchedule, resumeSchedule,
+  DEFAULT, PROMOTED, describeSchedule, listSchedules, scheduleAt, readSchedule, readStartDate, saveSchedule, replaceSchedule, suspendSchedule, resumeSchedule,
 } = require('../lib/schedule');
+const { punchOptions } = require('../lib/timesheet');
 
 const router = express.Router();
 router.use(requireAuth, requireRole('gestor'));
@@ -42,9 +43,12 @@ function find(id) {
 }
 
 // Inclui os desativados: o gestor ainda precisa consultar o histórico deles.
+// "promoted" são os gestores que já foram funcionários: saíram do cadastro, mas continuam no espelho.
 router.get('/', (req, res) => {
   res.json({
     employees: db.prepare(`SELECT ${COLUMNS} FROM users WHERE role = 'funcionario' ORDER BY active DESC, name COLLATE NOCASE`).all().map(format),
+    promoted: db.prepare(`SELECT id, name, active FROM users WHERE ${PROMOTED} ORDER BY name COLLATE NOCASE`).all()
+      .map((p) => ({ ...p, active: Boolean(p.active) })),
   });
 });
 
@@ -114,6 +118,27 @@ router.put('/:id/schedule', (req, res) => {
     auditSchedule(req, employee, validFrom, schedule, replaced);
   })();
   res.json({ employee: find(employee.id) });
+});
+
+// Vira gestor com o mesmo acesso. As marcações continuam no espelho, e a jornada para de contar.
+router.post('/:id/promote', (req, res) => {
+  db.transaction(() => {
+    const employee = find(req.params.id);
+    if (!employee.active) throw new HttpError(409, 'Reative o funcionário antes de promover.');
+    const today = workDateOf(new Date());
+    const types = punchOptions(db, employee.id, today).entries.map((e) => e.type);
+    // Gestor não marca ponto: com o dia em aberto, a saída nunca seria registrada.
+    if (types.length && !types.includes('saida')) {
+      throw new HttpError(409, `${employee.name} ainda não marcou a saída de hoje. Promova depois que o dia for encerrado.`);
+    }
+    // Sem marcação hoje, a jornada já para hoje, para o dia não virar falta.
+    suspendSchedule(db, employee.id, req.user.id, types.length ? undefined : today);
+    // O perfil mudou: as sessões abertas caem, e a pessoa entra de novo já como gestor.
+    db.prepare("UPDATE users SET role = 'gestor', session_version = session_version + 1 WHERE id = ?").run(employee.id);
+    audit(db, { user: req.user, action: 'FUNCIONARIO_PROMOVIDO', entity: 'user', entityId: employee.id,
+                details: { employee_id: employee.id, name: employee.name }, ip: req.ip });
+  })();
+  res.json({ ok: true });
 });
 
 // Esqueceu a senha: gera outra provisória e derruba as sessões abertas.

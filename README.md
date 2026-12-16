@@ -1,6 +1,17 @@
 # Controle de Ponto — registro de ponto interno (protótipo)
 
-**Demonstração:** https://registro-de-ponto-a8zk.onrender.com (a primeira visita pode demorar cerca de um minuto). Entre com um dos [usuários de exemplo](#usuários-de-exemplo) e não use dados reais.
+## [Abrir a demonstração →](https://registro-de-ponto-a8zk.onrender.com)
+
+**https://registro-de-ponto-a8zk.onrender.com**
+
+| Entre como | E-mail | Senha |
+|---|---|---|
+| **Gestor** | `gestor@empresa.test` | `gestor123` |
+| **Funcionário** | `ana@empresa.test` | `senha123` |
+
+A primeira visita pode demorar cerca de um minuto. Não use dados reais: a demonstração é aberta a todos e volta ao início quando reinicia.
+
+## Sobre o projeto
 
 Protótipo para teste, com foco em simplicidade. **Etapa 1:** banco de dados + API. **Etapa 2:** frontend (PWA). As duas estão prontas.
 
@@ -125,7 +136,7 @@ As marcações feitas depois da cópia se perdem. Apagar o `jwt-secret` encerra 
 ## Telas
 
 - **Funcionário:** Ponto (marcação e comprovante), Espelho (com PDF) e Ajustes.
-- **Gestor:** Hoje (solicitações pendentes, para aprovar ou rejeitar ali mesmo, e quem está trabalhando, em intervalo, atrasado ou ausente agora), Solicitações (abre nas pendentes, com filtro para as já decididas), Espelho (com PDF e CSV), Equipe (cadastrar, editar, gerar nova senha e desativar funcionários e gestores; definir jornada; lançar feriados e ausências) e Auditoria.
+- **Gestor:** Hoje (solicitações pendentes, para aprovar ou rejeitar ali mesmo, e quem está trabalhando, em intervalo, atrasado ou ausente agora), Solicitações (abre nas pendentes, com filtro para as já decididas), Espelho (com PDF e CSV), Equipe (cadastrar, editar, gerar nova senha e desativar funcionários e gestores; promover funcionário a gestor; definir jornada; lançar feriados e ausências) e Auditoria.
 - **Todos:** Trocar senha, no topo da tela.
 
 ## Visual
@@ -193,7 +204,7 @@ REGISTRO-DE-PONTO/
     │   ├── middleware/auth.js # JWT + perfil
     │   ├── routes/ auth · punches · adjustments · employees · managers · daysOff · manager
     │   └── lib/ time · timesheet · timesheetPdf · today · schedule · holidays · audit · csv · backup · password · rateLimit · secret · userFields · ...
-    └── test/ api · backup · employees · holidays · manager · managers · pdf · punches · ratelimit · schedule · secret · today (.test.js)
+    └── test/ api · backup · employees · holidays · manager · managers · pdf · promote · punches · ratelimit · schedule · secret · today (.test.js)
 ```
 
 ## Histórico de versões (Git)
@@ -243,11 +254,12 @@ Todas as rotas (exceto `login`, `config` e `health`) exigem `Authorization: Bear
 | `GET /api/adjustments?status=` | todos | funcionário vê as suas; gestor vê todas |
 | `POST /api/adjustments/:id/approve` | gestor | aprova (`note` opcional) |
 | `POST /api/adjustments/:id/reject` | gestor | rejeita (`note` obrigatória) |
-| `GET /api/manager/employees` | gestor | lista de funcionários, inclusive desativados |
+| `GET /api/manager/employees` | gestor | `employees`: funcionários, inclusive desativados; `promoted`: gestores que já foram funcionários e continuam no espelho |
 | `POST /api/manager/employees` | gestor | `{name, email, schedule, valid_from}` cadastra (sem `schedule`, usa a padrão); devolve `temporary_password` uma única vez |
 | `PATCH /api/manager/employees/:id` | gestor | altera `name`, `email` e/ou `active` |
 | `PUT /api/manager/employees/:id/schedule` | gestor | `{valid_from, start, break_start, break_end, end, weekdays}` define a jornada a partir da data; `weekdays` de 0 (domingo) a 6 |
 | `POST /api/manager/employees/:id/reset-password` | gestor | gera nova senha provisória |
+| `POST /api/manager/employees/:id/promote` | gestor | promove a gestor, mantendo o histórico; recusa quem está desativado ou com o dia em aberto |
 | `GET` · `POST /api/manager/managers` | gestor | lista e cadastra gestores: `{name, email}`; devolve `temporary_password` uma única vez |
 | `PATCH /api/manager/managers/:id` | gestor | altera `name`, `email` e/ou `active`; recusa desativar o próprio acesso |
 | `POST /api/manager/managers/:id/reset-password` | gestor | gera nova senha provisória para outro gestor |
@@ -279,13 +291,15 @@ Tipos de marcação: `entrada`, `saida_intervalo`, `volta_intervalo`, `saida`. P
 - **Correção por ajuste:** o funcionário informa data, tipo, horário e justificativa (mín. 10 caracteres). O gestor aprova ou rejeita; o original permanece e o espelho mostra os dois.
 - **Cadastro e senhas:** funcionários e gestores são desativados, nunca apagados. A senha provisória precisa ser trocada no primeiro acesso, e toda troca encerra as sessões abertas.
 - **Perfil de acesso:** em Equipe, "Cadastrar pessoa" pergunta se é Funcionário (marca o próprio ponto, vê o próprio espelho e pede ajustes) ou Gestor (acesso a todo o painel, sem marcar ponto nem ter jornada).
+- **Promoção a gestor:** o botão "Promover", em Equipe, muda o perfil e mantém e-mail, senha e histórico. A pessoa precisa entrar de novo, deixa de marcar ponto e não acumula faltas. O espelho, o PDF e o CSV dela continuam disponíveis. Quem já marcou a entrada hoje só pode ser promovido depois da saída.
+- **Ninguém decide o próprio pedido:** se a pessoa promovida deixou um ajuste pendente, outro gestor aprova ou rejeita.
 - **Gestores:** um gestor cadastra, edita, desativa e gera nova senha para outros, em Equipe. Ninguém desativa o próprio acesso, então sempre sobra um gestor ativo.
 - **Limite de tentativas:** 5 erros de senha no mesmo e-mail e IP, ou 50 no mesmo IP, bloqueiam por 15 minutos (resposta `429`). O gestor libera o bloqueio do e-mail gerando uma nova senha. A troca de senha aceita 5 erros da senha atual.
 - **Auditoria:** cadastro e senhas (sem gravar a senha), login (com falhas e bloqueios), marcação, pedido, aprovação/rejeição e exportação em CSV ou PDF pelo gestor, sempre com usuário e data/hora do servidor.
 
 ## Limitações do protótipo
 
-- O perfil é escolhido no cadastro e não muda depois. Para promover um funcionário, cadastre um acesso de gestor com outro e-mail.
+- Gestor não volta a ser funcionário. Depois da promoção, a pessoa também não pede ajustes de dias antigos: peça antes o que estiver faltando.
 - Todos os gestores têm o mesmo acesso: não há níveis de permissão. O primeiro gestor é criado pelo comando `npm run gestor`.
 - Não há "esqueci minha senha" por e-mail: o gestor gera uma senha provisória.
 - O app não marca ponto sem conexão, de propósito: o horário precisa vir do servidor.

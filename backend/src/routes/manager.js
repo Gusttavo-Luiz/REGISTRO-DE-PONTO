@@ -7,6 +7,7 @@ const { PUNCH_TYPES } = require('../lib/constants');
 const { localTimeOf, localToUtcIso, addDays, dateBR, formatMinutes, workDateOf } = require('../lib/time');
 const { buildTimesheet, buildSummary } = require('../lib/timesheet');
 const { buildToday } = require('../lib/today');
+const { HAS_TIMESHEET } = require('../lib/schedule');
 const { checkBackup, backupStatus } = require('../lib/backup');
 const { parseRange } = require('../lib/range');
 const { sendTimesheetPdf } = require('../lib/timesheetPdf');
@@ -17,7 +18,7 @@ const router = express.Router();
 router.use(requireAuth, requireRole('gestor'));
 
 const findEmployee = (id) => {
-  const e = db.prepare("SELECT id, name, email FROM users WHERE id = ? AND role = 'funcionario'").get(Number(id));
+  const e = db.prepare(`SELECT id, name, email FROM users WHERE id = ? AND ${HAS_TIMESHEET}`).get(Number(id));
   if (!e) throw new HttpError(404, 'Funcionário não encontrado');
   return e;
 };
@@ -44,7 +45,7 @@ router.get('/timesheet.csv', (req, res) => {
   const { from, to } = parseRange(req.query);
   const employees = req.query.user_id
     ? [findEmployee(req.query.user_id)]
-    : db.prepare("SELECT id, name, email FROM users WHERE role = 'funcionario' ORDER BY name").all(); // desativados entram se tiverem marcações no período
+    : db.prepare(`SELECT id, name, email FROM users WHERE ${HAS_TIMESHEET} ORDER BY name`).all(); // desativados e promovidos entram se tiverem marcações no período
 
   const rows = [['Funcionário', 'E-mail', 'Data', 'Entrada', 'Saída intervalo', 'Volta intervalo', 'Saída', 'Total (h:min)', 'Previsto', 'Crédito', 'Débito', 'Atraso', 'Situação', 'Observação']];
   for (const emp of employees) {
@@ -71,11 +72,11 @@ router.get('/timesheet.csv', (req, res) => {
 // Espelho em PDF, para assinar (um funcionário via ?user_id=, ou todos se omitir).
 router.get('/timesheet.pdf', (req, res, next) => {
   const range = parseRange(req.query);
-  // Em "todos", quem foi desativado só entra se tiver dias no período.
+  // Em "todos", quem foi desativado ou promovido só entra se tiver dias no período.
   const employees = req.query.user_id
     ? [findEmployee(req.query.user_id)]
-    : db.prepare("SELECT id, name, email, active FROM users WHERE role = 'funcionario' ORDER BY name").all()
-      .filter((e) => e.active || buildTimesheet(db, e.id, range.from, range.to).length);
+    : db.prepare(`SELECT id, name, email, active, role FROM users WHERE ${HAS_TIMESHEET} ORDER BY name`).all()
+      .filter((e) => (e.active && e.role === 'funcionario') || buildTimesheet(db, e.id, range.from, range.to).length);
   if (!employees.length) throw new HttpError(404, 'Nenhum funcionário neste período');
   audit(db, { user: req.user, action: 'PDF_EXPORTADO', details: { user_id: req.query.user_id || 'todos', ...range }, ip: req.ip });
   sendTimesheetPdf(res, db, employees, range).catch(next);
