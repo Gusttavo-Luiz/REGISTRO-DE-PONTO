@@ -1,5 +1,7 @@
 # Controle de Ponto — registro de ponto interno (protótipo)
 
+**Demonstração:** https://registro-de-ponto-a8zk.onrender.com (a primeira visita pode demorar cerca de um minuto). Entre com um dos [usuários de exemplo](#usuários-de-exemplo) e não use dados reais.
+
 Protótipo para teste, com foco em simplicidade. **Etapa 1:** banco de dados + API. **Etapa 2:** frontend (PWA). As duas estão prontas.
 
 **Stack:** Node.js 20.12+ · Express · SQLite (`better-sqlite3`) · JWT · bcryptjs · PDFKit · HTML, CSS e JavaScript puros no frontend (sem etapa de build).
@@ -55,7 +57,7 @@ O arquivo `render.yaml` publica uma demonstração gratuita no [Render](https://
 1. Entre em https://dashboard.render.com com a conta do GitHub.
 2. Clique em **New** e em **Blueprint**, e autorize o Render a acessar o repositório `REGISTRO-DE-PONTO`.
 3. Escolha o repositório e confirme: as opções já vêm do `render.yaml`.
-4. Quando terminar, o endereço público aparece no painel, no formato `https://controle-de-ponto-xxxx.onrender.com`.
+4. Quando terminar, o endereço público aparece no painel, no formato `https://nome-do-serviço-xxxx.onrender.com`. O desta demonstração é https://registro-de-ponto-a8zk.onrender.com.
 
 Se a opção **Blueprint** não aparecer, escolha **Web Services** e o mesmo repositório, e preencha à mão:
 
